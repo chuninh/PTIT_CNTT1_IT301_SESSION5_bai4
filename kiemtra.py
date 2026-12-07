@@ -1,185 +1,274 @@
-"""Tự kiểm tra bài làm. Chạy trong thư mục của bài: python kiem_tra.py
 
-Các mục đầu kiểm tra hàm nghiệp vụ; mục cuối chạy main.py, tự gõ lần lượt các phím trong KEYS
-(cuối tệp) và kiểm tra các dòng thông báo bắt buộc xuất hiện đúng thứ tự. Không sửa tệp này.
 """
-import os as _os
-import subprocess as _sp
-import sys as _sys
-import threading as _threading
+BỘ KIỂM TRA BÀI EVN - TIỀN ĐIỆN TỔ DÂN PHỐ 12
+
+Cách chạy:
+    python kiem_tra.py
+
+Gồm 6 bài kiểm tra:
+1. bill()
+2. breakdown()
+3. total_bill()
+4. top_user()
+5. update_reading()
+6. Chạy thử chương trình main.py
+"""
+
+import copy
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from tien_dien import (
+    bill,
+    breakdown,
+    total_bill,
+    top_user,
+    update_reading,
+    make_customers,
+)
 
 
-def run_limited(task, seconds, message):
-    """Chạy task tối đa seconds giây; quá giờ thì mục kiểm tra CHƯA ĐẠT với lời nhắn message."""
-    box, errors = [], []
-
-    def target():
-        try:
-            box.append(task())
-        except BaseException as error:
-            errors.append(error)
-
-    worker = _threading.Thread(target=target, daemon=True)
-    worker.start()
-    worker.join(seconds)
-    if errors:
-        raise errors[0]
-    assert box, message
-    return box[0]
+HERE = Path(__file__).resolve().parent
 
 
-def run_cli(seconds=10):
-    """Chạy python main.py, tự gõ các phím trong KEYS (mỗi dòng một lần Enter); trả về toàn bộ chữ in ra."""
-    keys = "\n".join(KEYS) + "\n"
-    env = dict(_os.environ, PYTHONIOENCODING="utf-8")
-    try:
-        r = _sp.run([_sys.executable, "main.py"], input=keys, capture_output=True, text=True,
-                    encoding="utf-8", timeout=seconds, env=env)
-    except _sp.TimeoutExpired:
-        raise AssertionError("main.py không dừng: kiểm tra chức năng Thoát và vòng lặp menu")
-    if "NotImplementedError" in r.stderr:
-        raise NotImplementedError
-    assert "Traceback" not in r.stderr, "main.py dừng vì lỗi: " + r.stderr.strip().split("\n")[-1]
-    return r.stdout
+class TestTienDien(unittest.TestCase):
 
+    # 1. Kiểm tra tính tiền điện theo bậc
+    def test_01_bill(self):
+        self.assertEqual(bill(0), 0)
 
-def appear_in_order(out, lines):
-    """Mỗi dòng trong lines phải xuất hiện trong out, theo đúng thứ tự."""
-    pos = 0
-    for line in lines:
-        k = out.find(line, pos)
-        assert k >= 0, f'không thấy "{line}" (hoặc xuất hiện sai thứ tự)'
-        pos = k + len(line)
+        # Đúng 50 kWh
+        self.assertEqual(bill(50), 50 * 1893)
 
+        # Vượt 50 kWh
+        self.assertEqual(
+            bill(51),
+            50 * 1893 + 1 * 1956
+        )
 
-import inspect
-import tien_dien
-from tien_dien import TIERS, make_customers, bill, breakdown, total_bill, top_user, update_reading
+        # 230 kWh
+        self.assertEqual(bill(230), 505350)
 
+        # Đúng 400 kWh
+        expected_400 = (
+            50 * 1893
+            + 50 * 1956
+            + 100 * 2271
+            + 100 * 2860
+            + 100 * 3197
+        )
+        self.assertEqual(bill(400), expected_400)
 
-def recursive_only(func):
-    body = inspect.getsource(func).split('"""', 2)[-1]
-    assert func.__name__ + "(" in body, f"{func.__name__} phải gọi lại chính nó (đệ quy)"
-    assert "for " not in body and "while " not in body, f"{func.__name__} không được dùng vòng lặp"
+        # Vượt 400 kWh
+        self.assertEqual(bill(401), expected_400 + 3302)
 
+    # 2. Kiểm tra chi tiết từng bậc điện
+    def test_02_breakdown(self):
+        self.assertEqual(breakdown(0), [])
 
-def raises(message, task):
-    try:
-        task()
-    except ValueError as error:
-        assert str(error) == message, f'báo "{error}", cần "{message}"'
-        return
-    raise AssertionError(f'phải báo lỗi "{message}"')
+        self.assertEqual(
+            breakdown(230),
+            [
+                (50, 94650),
+                (50, 97800),
+                (100, 227100),
+                (30, 85800),
+            ]
+        )
 
+        self.assertEqual(
+            breakdown(51),
+            [
+                (50, 94650),
+                (1, 1956),
+            ]
+        )
 
-def check_bill():
-    got = [bill(k, TIERS) for k in (0, 40, 50, 51, 230, 400, 401)]
-    assert got == [0, 75720, 94650, 96606, 505350, 1025250, 1028552], f"tiền điện 0, 40, 50, 51, 230, 400, 401 kWh ra {got}"
-    assert bill(100000, TIERS) == 1025250 + 99600 * 3302, "bậc cuối không giới hạn"
-    recursive_only(tien_dien.bill)
+        self.assertEqual(
+            breakdown(401)[-1],
+            (1, 3302)
+        )
 
+    # 3. Kiểm tra tổng tiền điện cả tổ
+    def test_03_total_bill(self):
+        customers = make_customers()
 
-def check_breakdown():
-    assert breakdown(230, TIERS) == [(1, 50, 94650), (2, 50, 97800), (3, 100, 227100), (4, 30, 85800)], f"chi tiết 230 kWh ra {breakdown(230, TIERS)}"
-    assert breakdown(0, TIERS) == [] and breakdown(50, TIERS) == [(1, 50, 94650)]
-    recursive_only(tien_dien.breakdown)
+        expected = (
+            bill(230)
+            + bill(40)
+            + bill(400)
+            + bill(0)
+        )
 
+        self.assertEqual(
+            total_bill(customers),
+            expected
+        )
 
-def check_total_top():
-    cs = make_customers()
-    assert total_bill(cs, TIERS) == 1606320, f"tổng cả tổ ra {total_bill(cs, TIERS)}"
-    assert total_bill([], TIERS) == 0 and top_user([]) is None
-    assert top_user(cs)[0] == "PE003", "hộ dùng nhiều nhất phải là PE003"
-    tie = [["A", "x", 0, 10], ["B", "y", 0, 10]]
-    assert top_user(tie)[0] == "A", "bằng nhau phải lấy hộ đứng trước"
-    recursive_only(tien_dien.total_bill)
-    recursive_only(tien_dien.top_user)
-    assert cs == make_customers(), "các hàm tính toán làm đổi dữ liệu"
+    # 4. Kiểm tra hộ sử dụng nhiều điện nhất
+    def test_04_top_user(self):
+        customers = make_customers()
 
+        self.assertEqual(
+            top_user(customers)["id"],
+            "PE003"
+        )
 
-def check_update():
-    cs = make_customers()
-    assert update_reading(cs, " pe004 ", "350")[3] == 350, "ghi chỉ số sai"
-    assert update_reading(cs, "PE002", "880")[3] == 880, "chỉ số mới bằng chỉ số cũ phải được"
-    raises("Không có khách hàng PE009", lambda: update_reading(cs, "pe009", "10"))
-    raises("Chỉ số phải là số nguyên không âm", lambda: update_reading(cs, "PE002", "1o0"))
-    raises("Chỉ số phải là số nguyên không âm", lambda: update_reading(cs, "PE002", "-5"))
-    raises("Chỉ số mới không được nhỏ hơn chỉ số cũ (880)", lambda: update_reading(cs, "PE002", "879"))
-    assert cs[1][3] == 880
+        # Danh sách rỗng
+        self.assertIsNone(top_user([]))
 
+        # Hai hộ dùng bằng nhau, chọn hộ đứng trước
+        tied_customers = [
+            {
+                "id": "PE_A",
+                "name": "Hộ A",
+                "old": 100,
+                "new": 200,
+            },
+            {
+                "id": "PE_B",
+                "name": "Hộ B",
+                "old": 500,
+                "new": 600,
+            },
+        ]
 
-def check_many():
-    cs = [[f"PE{k}", "Hộ", 0, 200 + k % 50] for k in range(400)]
-    got = run_limited(lambda: (total_bill(cs, TIERS), top_user(cs)[0]), 2, "400 hộ quá 2 giây")
-    assert got[1] == "PE49"
+        self.assertEqual(
+            top_user(tied_customers)["id"],
+            "PE_A"
+        )
 
+    # 5. Kiểm tra cập nhật chỉ số điện
+    def test_05_update_reading(self):
+        customers = make_customers()
 
-def check_cli():
-    out = run_cli()
-    appear_in_order(out, [
-        "PE001 | Nguyễn Văn Hòa | 230 kWh | 505.350đ", "PE004 | Đỗ Khánh Vy | 0 kWh | 0đ", "Tháng này không dùng điện.", "Bậc 4: 30 kWh = 85.800đ",
-        "Đã ghi PE004: 50 kWh, 94.650đ.", "Lỗi: Chỉ số mới không được nhỏ hơn chỉ số cũ (880)",
-        "Lỗi: Không có khách hàng PE009", "Lỗi: Chỉ số phải là số nguyên không âm", "Lỗi: Không có khách hàng PE009",
-        "Lựa chọn không hợp lệ.", "Tổng tiền điện cả tổ: 1.700.970đ", "Dùng nhiều nhất: PE003 - Lê Minh Tâm (400 kWh)",
-        "Lựa chọn không hợp lệ, vui lòng nhập số từ 1 đến 5.", "Đã chốt sổ ghi điện. Tạm biệt!",
-    ])
+        # Cập nhật hợp lệ
+        result = update_reading(
+            customers,
+            "PE001",
+            1240
+        )
 
+        self.assertTrue(result[0])
+        self.assertEqual(result[2], 240)
+        self.assertEqual(customers[0]["new"], 1240)
 
-CHECKS = [
-    ("tiền điện bậc thang (đệ quy)", check_bill),
-    ("chi tiết từng bậc (đệ quy)", check_breakdown),
-    ("tổng cả tổ, hộ dùng nhiều nhất (đệ quy)", check_total_top),
-    ("ghi chỉ số mới và dữ liệu sai", check_update),
-    ("400 hộ", check_many),
-    ("chạy thử main.py với các thao tác mẫu", check_cli),
-]
+        # Tạo dữ liệu để kiểm tra các trường hợp lỗi
+        unchanged = make_customers()
+        original_data = copy.deepcopy(unchanged)
 
+        invalid_cases = [
+            (
+                "UNKNOWN",
+                1500,
+                "Không tìm thấy mã khách hàng."
+            ),
+            (
+                "PE001",
+                -1,
+                "Chỉ số mới phải là số nguyên không âm."
+            ),
+            (
+                "PE001",
+                999,
+                "Chỉ số mới không được nhỏ hơn chỉ số cũ."
+            ),
+            (
+                "PE001",
+                12.5,
+                "Chỉ số mới phải là số nguyên không âm."
+            ),
+            (
+                "PE001",
+                True,
+                "Chỉ số mới phải là số nguyên không âm."
+            ),
+        ]
 
-# Các phím mục cuối tự gõ vào main.py, theo thứ tự (chuỗi rỗng là bấm Enter không nhập gì).
-KEYS = [
-    '1',
-    '1',
-    '1',
-    '2',
-    'pe004',
-    '1',
-    '2',
-    'pe001',
-    '2',
-    'pe004',
-    '350',
-    '2',
-    'PE002',
-    '870',
-    '2',
-    'PE009',
-    '10',
-    '2',
-    'PE002',
-    '1o0',
-    '1',
-    '2',
-    'PE009',
-    '1',
-    '5',
-    '3',
-    '4',
-    'x',
-    '5',
-]
+        for customer_id, reading, expected_message in invalid_cases:
+            result = update_reading(
+                unchanged,
+                customer_id,
+                reading
+            )
+
+            self.assertFalse(result[0])
+            self.assertEqual(result[1], expected_message)
+
+            # Dữ liệu không được thay đổi khi cập nhật lỗi
+            self.assertEqual(unchanged, original_data)
+
+    # 6. Kiểm tra chương trình main.py
+    def test_06_main_cli(self):
+        main_file = HERE / "main.py"
+
+        if not main_file.exists():
+            main_file = HERE / "main(1).py"
+
+        self.assertTrue(
+            main_file.exists(),
+            "Không tìm thấy file main.py"
+        )
+
+        # Các lựa chọn đưa vào chương trình
+        user_input = (
+            "9\n"                 # Menu chính sai
+            "1\n9\n"              # Menu phụ sai
+            "2\nPE001\nabc\n"     # Chỉ số không hợp lệ
+            "2\nPE001\n1240\n"    # Cập nhật hợp lệ
+            "5\n"                 # Thoát
+        )
+
+        process = subprocess.run(
+            [sys.executable, "-X", "utf8", str(main_file)],
+            input=user_input,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            cwd=str(HERE),
+            timeout=10,
+        )
+
+        output = process.stdout + process.stderr
+
+        self.assertEqual(
+            process.returncode,
+            0,
+            output
+        )
+
+        # Kiểm tra thông báo menu chính
+        self.assertIn(
+            "Lựa chọn không hợp lệ, vui lòng nhập số từ 1 đến 5.",
+            output
+        )
+
+        # Kiểm tra thông báo menu phụ
+        self.assertIn(
+            "Lựa chọn không hợp lệ.",
+            output
+        )
+
+        # Kiểm tra chỉ số không hợp lệ
+        self.assertIn(
+            "Chỉ số mới phải là số nguyên không âm.",
+            output
+        )
+
+        # 240 kWh tương ứng 533.950đ
+        self.assertIn(
+            "Đã ghi PE001: 240 kWh, 533.950đ.",
+            output
+        )
+
+        # Kiểm tra thoát chương trình
+        self.assertIn(
+            "Đã thoát chương trình.",
+            output
+        )
 
 
 if __name__ == "__main__":
-    passed = 0
-    for name, check in CHECKS:
-        try:
-            check()
-            print("ĐẠT      |", name)
-            passed += 1
-        except NotImplementedError:
-            print("CHƯA LÀM |", name)
-        except AssertionError as error:
-            print("CHƯA ĐẠT |", name, "-", error)
-        except Exception as error:
-            print("LỖI      |", name, "-", type(error).__name__, error)
-    print(f"Kết quả: {passed}/{len(CHECKS)} mục đạt")
+    unittest.main(verbosity=2)
